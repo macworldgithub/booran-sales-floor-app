@@ -1,18 +1,22 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Alert, Image, Text, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { Lead } from '../../types';
-import { authorisedImage, leadApi } from '../../services/api';
+import { authorisedImage, inventoryApi, leadApi } from '../../services/api';
 import { uploadMedia } from '../../services/media';
-import { Appraisal, Deal, Delivery, PPSR, VehicleInfo, workflows } from '../../services/workflows';
+import { Appraisal, Deal, Delivery, PPSR, VehicleInfo, canUseTrade, workflows } from '../../services/workflows';
 import { useAuth } from '../../context/AuthContext';
 import { WorkflowButton, WorkflowField, workflowStyles as styles } from '../common/WorkflowControls';
 import { Signature, SignaturePad } from './SignaturePad';
 
-type Panel = 'profile' | 'appraisal' | 'deal' | 'delivery' | 'task';
-type Section = { section: string; condition: string; notes: string; photoIds: string[] };
-const sides = ['front', 'right', 'rear', 'left', 'interior'];
-const blankSections = () => sides.map(section => ({ section, condition: 'unchecked', notes: '', photoIds: [] }));
+type Panel = 'profile' | 'appraisal' | 'trade' | 'deal' | 'delivery' | 'task';
+type Section = { section: string; condition: string; notes: string; photoIds: string[]; suggestions: string[] };
+const sides = [['front','Front three-quarter'], ['right','Right side'], ['rear','Rear'], ['left','Left side'], ['interior','Interior'], ['odometer','Odometer'], ['damage','Damage close-up'], ['tyres','Tyres']];
+const blankSections = () => sides.map(([section]) => ({ section, condition: 'unchecked', notes: '', photoIds: [], suggestions: [] }));
+const requestId = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, char => {
+  const random = Math.floor(Math.random() * 16);
+  return (char === 'x' ? random : (random & 3) | 8).toString(16);
+});
 
 export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
   lead: Lead; onUpdate: (lead: Lead) => void; onOpenLead: (lead: Lead) => void; onDrawing: (drawing: boolean) => void;
@@ -48,6 +52,11 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [tradeCheck, setTradeCheck] = useState<PPSR>();
+  const [reviewTrade, setReviewTrade] = useState(false);
+  const [issuedQuote, setIssuedQuote] = useState<{ id: string; reference: string }>();
+  const tradeRequest = useRef('');
+  const quoteRequest = useRef<{ key: string; id: string } | undefined>(undefined);
 
   const run = async (operation: () => Promise<void>) => {
     setBusy(true);
@@ -85,11 +94,29 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
     if (result.canceled) return;
     const media = await uploadMedia(lead._id, result.assets[0], target === 'licence' ? 'licence' : 'inspection');
     if (target === 'licence') setLicence(media.id);
-    else updateSection({ photoIds: [...sections[side].photoIds, media.id] });
+    else {
+      updateSection({ photoIds: [...sections[side].photoIds, media.id] });
+      if (panel === 'trade') {
+        try {
+          const analysis = (await workflows.suggestDamage(lead._id, media.id)).data;
+          if (analysis) updateSection({
+            condition: section.condition === 'damage' ? 'damage' : analysis.condition,
+            suggestions: [...section.suggestions, analysis.notes],
+          });
+        } catch { setError('Photo saved. AI analysis is unavailable. Add condition notes.'); }
+      }
+    }
   };
   const lookup = () => run(async () => {
     const result = await workflows.lookup(vehicle.rego || '', lead.dealership, regoState);
     if (result.data) setVehicle({ ...result.data, year: result.data.year || undefined });
+  });
+  const tradeLookup = (byVin: boolean) => run(async () => {
+    const result = await workflows.tradeLookup(lead._id, lead.dealership, regoState, byVin ? { vin: vehicle.vin || '' } : { rego: vehicle.rego || '' });
+    if (!result.data) return;
+    const data = result.data;
+    setVehicle(previous => ({ ...previous, ...data, year: data.year || previous.year, odometer: data.odometer ?? previous.odometer }));
+    if (data.vin) setTradeCheck((await workflows.tradePpsr(lead._id, data.vin)).data);
   });
   const ppsr = (target: { appraisalId?: string; dealId?: string }) => run(async () => {
     const result = await workflows.ppsr(lead._id, target);
@@ -100,8 +127,43 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
   const ppsrLabel = (value?: PPSR) => value ? `PPSR ${value.status}${value.reference ? ` · ${value.reference}` : ''}` : 'PPSR not checked';
   const contactButton = (contact: Lead) => <WorkflowButton key={contact._id} label={contact.name} onPress={() => onOpenLead(contact)} />;
   const photoButton = (id: string, label: string) => <WorkflowButton key={id} label={photo === id ? 'Hide photo' : label} onPress={() => setPhoto(photo === id ? '' : id)} />;
-  const field = (key: 'rego' | 'vin' | 'make' | 'model', label: string) => <WorkflowField label={label} value={vehicle[key] || ''} onChangeText={value => setVehicle(previous => ({ ...previous, [key]: value }))} />;
+  const field = (key: 'rego' | 'vin' | 'make' | 'model' | 'variant' | 'colour' | 'transmission' | 'fuel', label: string) =>
+    <WorkflowField label={label} value={vehicle[key] || ''} onChangeText={value => {
+      setVehicle(previous => ({ ...previous, [key]: value, ...(key === 'vin' ? { riskFlags: undefined } : {}) }));
+      if (key === 'vin') setTradeCheck(undefined);
+    }} />;
   const section = sections[side];
+  async function saveAppraisal(submitForValuation: boolean) {
+    if (submitForValuation && !notes.trim() && !sections.some(item => item.notes.trim() || item.suggestions.some(Boolean))) {
+      throw new Error('Review the photos and add condition notes before submitting.');
+    }
+    if (submitForValuation && !tradeRequest.current) tradeRequest.current = requestId();
+    await workflows.appraisal(lead._id, {
+      ...vehicle, notes, walkaround: sections, licencePhotoId: licence || undefined,
+      internalDrive: internalDrive ? { when: date(internalDrive) } : undefined,
+      loanCar: loanSigner ? { signer: loanSigner, terms: loanTerms, signature } : undefined,
+      ...(submitForValuation ? { submitForValuation: true, requestId: tradeRequest.current } : {}),
+    });
+    await refresh();
+    setSections(blankSections()); setSide(0); setReviewTrade(false); tradeRequest.current = '';
+    setLicence(''); setInternalDrive(''); setLoanSigner(''); setLoanTerms(''); setSignature([]); setNotes('');
+    setNotice(submitForValuation ? 'Trade-in submitted for valuation.' : 'Inspection saved.');
+  }
+  async function createQuote() {
+    const result = await inventoryApi.getVehicles({ rooftop: lead.dealership, search: stockNumber.trim(), limit: 20 });
+    const stock = result.data?.find(item => item.stockNumber.toLowerCase() === stockNumber.trim().toLowerCase());
+    if (!stock) throw new Error('Enter an exact stock number at this dealership.');
+    const expectedPriceCents = Math.round(Number(stock.advertisedPrice) * 100);
+    if (!Number.isSafeInteger(expectedPriceCents) || expectedPriceCents <= 0) throw new Error('This vehicle needs an advertised price.');
+    if (appraisalId && !appraisals.some(item => item._id === appraisalId && canUseTrade(item))) throw new Error('Choose an approved trade-in.');
+    const data = { leadId: lead._id, expectedPriceCents, trade: appraisalId ? { appraisalId } : undefined, notes };
+    const key = JSON.stringify({ stock: stock._id, ...data });
+    if (quoteRequest.current?.key !== key) quoteRequest.current = { key, id: requestId() };
+    const quote = await workflows.quote(stock._id, { ...data, requestId: quoteRequest.current.id });
+    if (!quote.data) throw new Error('Unable to load the issued quote.');
+    setIssuedQuote(quote.data);
+    setNotice(`${quote.data.reference} saved to the customer's quote history.`);
+  }
 
   return <View style={styles.card}>
     <Text style={styles.title}>Customer workflows</Text>
@@ -111,7 +173,7 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
     }} />
     {open && <>
       <View style={styles.row}>
-        {([['profile', 'Profile'], ['appraisal', 'I-Appraise'], ['deal', 'Deals'], ['delivery', 'Delivery']] as const).map(([id, label]) =>
+        {([['profile', 'Profile'], ['trade', 'New Trade-In'], ['appraisal', 'I-Appraise'], ['deal', 'Deals'], ['delivery', 'Delivery']] as const).map(([id, label]) =>
           <WorkflowButton key={id} label={label} disabled={busy || panel === id} onPress={() => openPanel(id)} />)}
         {user?.canAllocate && <WorkflowButton label="Manager task" disabled={busy || panel === 'task'} onPress={() => openPanel('task')} />}
       </View>
@@ -135,20 +197,28 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
             [{ text: 'Cancel', style: 'cancel' }, { text: 'Merge', onPress: () => run(async () => { await workflows.merge(lead._id, duplicate._id); await refresh(); }) }],
           )} />)}
       </View>}
-      {(panel === 'appraisal' || panel === 'deal') && <View style={styles.group}>
+      {(panel === 'appraisal' || panel === 'trade' || panel === 'deal') && <View style={styles.group}>
         {field('rego', 'Registration')}
         <WorkflowField label="Registration state" value={regoState} onChangeText={setRegoState} />
-        <WorkflowButton label="Look up VIN" disabled={busy || !vehicle.rego} onPress={lookup} />
+        <WorkflowButton label="Look up registration" disabled={busy || !vehicle.rego} onPress={panel === 'trade' ? () => tradeLookup(false) : lookup} />
         {field('vin', 'VIN')}
+        {panel === 'trade' && <WorkflowButton label="Look up VIN" disabled={busy || !vehicle.vin} onPress={() => tradeLookup(true)} />}
         {field('make', 'Make')}
         {field('model', 'Model')}
         <WorkflowField label="Year" numeric value={vehicle.year ? String(vehicle.year) : ''} onChangeText={value => setVehicle(previous => ({ ...previous, year: Number(value) || undefined }))} />
-        <WorkflowField label={panel === 'appraisal' ? 'Inspection notes' : 'Deal notes'} value={notes} onChangeText={setNotes} />
+        {panel === 'trade' && <>
+          {field('variant', 'Variant')}{field('colour', 'Colour')}{field('transmission', 'Transmission')}{field('fuel', 'Fuel')}
+          <WorkflowField label="Confirm odometer (km)" numeric value={vehicle.odometer === undefined ? '' : String(vehicle.odometer)}
+            onChangeText={value => setVehicle(previous => ({ ...previous, odometer: value.trim() ? Number(value) : undefined }))} />
+          <Text style={styles.text}>{ppsrLabel(tradeCheck)} · WOVR {vehicle.riskFlags ? (vehicle.riskFlags.isWrittenOff ? 'write-off recorded' : 'no write-off returned') : 'not checked'}</Text>
+          <WorkflowButton label="Check PPSR" disabled={busy || !vehicle.vin} onPress={() => run(async () => setTradeCheck((await workflows.tradePpsr(lead._id, vehicle.vin!)).data))} />
+        </>}
+        <WorkflowField label={panel === 'deal' ? 'Deal notes' : 'Staff condition notes'} value={notes} onChangeText={setNotes} />
       </View>}
-      {panel === 'appraisal' && <View style={styles.group}>
+      {(panel === 'appraisal' || panel === 'trade') && <View style={styles.group}>
         <Text style={styles.label}>Walk-around inspection</Text>
         <View style={styles.row}>
-          {sides.map((label, index) => <WorkflowButton key={label} label={label} disabled={busy || side === index} onPress={() => setSide(index)} />)}
+          {sides.map(([key, label], index) => <WorkflowButton key={key} label={label} disabled={busy || side === index} onPress={() => { setSide(index); setReviewTrade(false); }} />)}
         </View>
         <Text style={styles.text}>{section.section} · {section.condition} · {section.photoIds.length} photos</Text>
         <View style={styles.row}>
@@ -164,6 +234,22 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
           })} />
         </View>
         <WorkflowField label={`${section.section} condition notes`} value={section.notes} onChangeText={value => updateSection({ notes: value })} />
+        {panel === 'trade' ? <>
+          {section.photoIds.map((id, index) => <View style={styles.row} key={id}>
+            {photoButton(id, `Review photo ${index + 1}`)}
+            <WorkflowButton label="Remove photo" disabled={busy} onPress={() => { updateSection({ photoIds: section.photoIds.filter(item => item !== id), suggestions: [] }); setReviewTrade(false); }} />
+          </View>)}
+          <WorkflowButton label="Review trade-in" disabled={busy || !vehicle.vin || !vehicle.year || !vehicle.make || !vehicle.model || vehicle.odometer === undefined ||
+            !sections.some(item => item.photoIds.length)} onPress={() => setReviewTrade(true)} />
+          {reviewTrade && <View style={styles.group}>
+            <Text style={styles.label}>{vehicle.year} {vehicle.make} {vehicle.model} · {vehicle.odometer} km</Text>
+            <Text style={styles.label}>AI condition summary</Text>
+            {sections.some(item => item.suggestions.some(Boolean))
+              ? sections.map(item => item.suggestions.filter(Boolean).map((summary, index) => <Text key={`${item.section}:${index}`} style={styles.text}>{item.section} · {summary}</Text>))
+              : <Text style={styles.text}>AI analysis unavailable. Add your own assessment.</Text>}
+            <WorkflowButton label="Submit for valuation" disabled={busy} onPress={() => run(() => saveAppraisal(true))} />
+          </View>}
+        </> : <>
         <WorkflowButton label={licence ? 'Replace licence photo' : 'Scan licence photo'} onPress={() => run(() => capture('licence'))} disabled={busy} />
         <WorkflowField label="Internal test drive time (optional, ISO with timezone)" value={internalDrive} onChangeText={setInternalDrive} />
         <WorkflowField label="Loan-car signer (optional)" value={loanSigner} onChangeText={setLoanSigner} />
@@ -171,20 +257,14 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
           <WorkflowField label="Loan-car terms shown to signer" value={loanTerms} onChangeText={setLoanTerms} />
           <SignaturePad onChange={setSignature} onDrawing={onDrawing} />
         </>}
-        <WorkflowButton label="Save inspection" disabled={busy || (!vehicle.rego && !vehicle.vin)} onPress={() => run(async () => {
-          await workflows.appraisal(lead._id, {
-            ...vehicle, notes, walkaround: sections, licencePhotoId: licence || undefined,
-            internalDrive: internalDrive ? { when: date(internalDrive) } : undefined,
-            loanCar: loanSigner ? { signer: loanSigner, terms: loanTerms, signature } : undefined,
-          });
-          await refresh();
-          setSections(blankSections());
-          setLicence(''); setInternalDrive(''); setLoanSigner(''); setLoanTerms(''); setSignature([]);
-          setNotice('Inspection saved.');
-        })} />
+        <WorkflowButton label="Save inspection" disabled={busy || (!vehicle.rego && !vehicle.vin)} onPress={() => run(() => saveAppraisal(false))} />
+        </>}
         {appraisals.map(row => <View key={row._id} style={styles.group}>
           <Text style={styles.label}>{[row.rego || row.vin, row.make, row.model].filter(Boolean).join(' · ')}</Text>
           <Text style={styles.text}>{ppsrLabel(row.ppsr)} {row.notes || ''}</Text>
+          {row.valuation && <Text style={styles.text}>Approved allowance · ${(row.valuation.amount_cents / 100).toFixed(2)}</Text>}
+          {row.submitted_for_valuation_at && !row.valuation && <Text style={styles.text}>Awaiting valuation</Text>}
+          {!!row.ai_summary && <Text style={styles.text}>{row.ai_summary}</Text>}
           {row.internalDrive && <Text style={styles.text}>Test drive · {new Date(row.internalDrive.when).toLocaleString()} · {row.internalDrive.driver}</Text>}
           {row.loanCar && <Text style={styles.text}>Loan-car form signed by {row.loanCar.signer}</Text>}
           {row.inspection?.map(item => <View key={item.section}>
@@ -202,10 +282,15 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
         <WorkflowField label="Sale price in AUD" value={salePrice} onChangeText={setSalePrice} numeric />
         {user?.viewCost && <WorkflowField label="Cost in AUD" value={cost} onChangeText={setCost} numeric />}
         <Text style={styles.label}>Link appraisal</Text>
-        <View style={styles.row}>{appraisals.map(row => <WorkflowButton key={row._id} label={row.rego || row.vin || 'Inspection'} disabled={busy || appraisalId === row._id} onPress={() => setAppraisalId(row._id)} />)}</View>
+        <View style={styles.row}>
+          <WorkflowButton label="No trade-in" disabled={busy || !appraisalId} onPress={() => setAppraisalId('')} />
+          {appraisals.filter(row => canUseTrade(row) || !row.submitted_for_valuation_at).map(row => <WorkflowButton key={row._id}
+            label={`${row.rego || row.vin || 'Inspection'}${row.valuation ? ` · $${(row.valuation.amount_cents / 100).toFixed(2)}` : ''}`}
+            disabled={busy || appraisalId === row._id} onPress={() => setAppraisalId(row._id)} />)}
+        </View>
         <WorkflowButton label="Register deal" disabled={busy} onPress={() => run(async () => {
           await workflows.deal(lead._id, {
-            ...vehicle, stockNumber, appraisalId: appraisalId || undefined, notes,
+            ...vehicle, stockNumber, appraisalId: appraisalId || undefined, withoutAppraisal: !appraisalId, notes,
             salePrice: salePrice.trim() ? Number(salePrice) : undefined,
             cost: user?.viewCost && cost.trim() ? Number(cost) : undefined,
           });
@@ -213,10 +298,13 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
           setStockNumber(''); setAppraisalId(''); setNotes(''); setSalePrice(''); setCost('');
           setNotice('Deal registered.');
         })} />
+        <WorkflowButton label="Generate vehicle quote" disabled={busy || !stockNumber.trim()} onPress={() => run(createQuote)} />
+        {issuedQuote && <WorkflowButton label={`Preview ${issuedQuote.reference}`} disabled={busy} onPress={() => run(() => workflows.previewQuote(issuedQuote.id, issuedQuote.reference))} />}
         {deals.map(row => <View key={row._id} style={styles.group}>
           <Text style={styles.label}>{[row.stockNumber, row.make, row.model, row.status].filter(Boolean).join(' · ')}</Text>
           <Text style={styles.text}>{ppsrLabel(row.ppsr)}</Text>
           {row.sale_price_cents !== undefined && <Text style={styles.text}>Sale price · ${(row.sale_price_cents / 100).toFixed(2)}</Text>}
+          {row.trade_allowance_cents != null && <Text style={styles.text}>Approved trade allowance · ${(row.trade_allowance_cents / 100).toFixed(2)}</Text>}
           {row.gross_cents !== undefined && <Text style={styles.text}>Gross · ${(row.gross_cents / 100).toFixed(2)}</Text>}
           {row.appraisal_ppsr && <Text style={styles.text}>Appraisal · {ppsrLabel(row.appraisal_ppsr)}</Text>}
           {row.export_reference && <Text style={styles.text}>DMS reference · {row.export_reference}</Text>}

@@ -43,7 +43,7 @@ export function NotificationCenterModal({
 }: NotificationCenterModalProps) {
   const insets = useSafeAreaInsets();
   const { selectedRooftop, user } = useAuth();
-  const [alerts, setAlerts] = useState<{ _id: string; title: string; dealership: string; lead_id: string; createdAt: string }[]>([]);
+  const [alerts, setAlerts] = useState<{ _id: string; title: string; dealership: string; lead_id: string; createdAt: string; kind?: string; read_by?: string[] }[]>([]);
   const [enabled, setEnabled] = useState<string[] | null>(null);
   const [push, setPush] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -125,9 +125,12 @@ export function NotificationCenterModal({
                   setEnabled(next);
                 })} />)}
               </View>}
-              {alerts.map(alert => <WorkflowButton key={alert._id} label={`${alert.title} · ${alert.dealership}`} disabled={busy} onPress={() => run(async () => {
+              {alerts.map(alert => <WorkflowButton key={alert._id} label={`${alert.kind === 'trade_valuation_approved' && !alert.read_by?.includes(user?.id || '') ? 'New · ' : ''}${alert.title} · ${alert.dealership}`} disabled={busy} onPress={() => run(async () => {
                 const result = await leadApi.getLead(alert.lead_id);
-                if (result.data) { onClose(); onOpenLead(result.data); }
+                if (result.data) {
+                  if (alert.kind === 'trade_valuation_approved') await fetchApi(`/lead-alerts/${alert._id}/read`, { method: 'PATCH', body: '{}' });
+                  onClose(); onOpenLead(result.data);
+                }
               })} />)}
               {!alerts.length && <Text style={workflowStyles.text}>No high-signal alerts in this view.</Text>}
               {!!error && <Text accessibilityRole="alert" style={workflowStyles.error}>{error}</Text>}

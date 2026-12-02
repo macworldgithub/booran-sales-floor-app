@@ -101,7 +101,7 @@ export async function setStoredUser(user: AuthUser | null) {
 
 export async function fetchApi<T>(
   endpoint: string,
-  options: RequestInit = {}
+  options: RequestInit & { timeoutMs?: number } = {}
 ): Promise<{ success: boolean; data?: T; message?: string; pagination?: PageMetadata; error?: string }> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -118,7 +118,7 @@ export async function fetchApi<T>(
   const cancel = () => controller.abort();
   if (options.signal?.aborted) cancel();
   else options.signal?.addEventListener('abort', cancel, { once: true });
-  const timeout = setTimeout(cancel, 20000);
+  const timeout = setTimeout(cancel, options.timeoutMs ?? 20000);
   try {
     const response = await fetch(url, {
       credentials: Platform.OS === 'web' ? 'include' : 'omit',
