@@ -3,7 +3,8 @@ import { authorisedImage, fetchApi } from './api';
 import type { Lead } from '../types';
 
 export type VehicleInfo = { rego?: string; vin?: string; make?: string; model?: string; year?: number; variant?: string;
-  colour?: string; transmission?: string; fuel?: string; odometer?: number; riskFlags?: { isWrittenOff?: boolean; isStolen?: boolean } };
+  colour?: string; transmission?: string; fuel?: string; odometer?: number; riskFlags?: { isWrittenOff?: boolean; isStolen?: boolean };
+  wovr_status?: 'recorded' | 'clear' | 'unavailable' };
 export type PPSR = { status: 'clear' | 'encumbered' | 'error'; vin: string; checkedAt: string; reference?: string; error?: string };
 export type Deal = VehicleInfo & {
   _id: string; status: 'registered' | 'completed' | 'cancelled'; stockNumber: string;
@@ -48,9 +49,10 @@ export const workflows = {
   merge: (id: string, duplicateId: string) => fetchApi(`${leadPath(id)}/merge`, body('POST', { duplicateId })),
   customer: (id: string) => fetchApi<{ deals: Deal[]; appraisals: Appraisal[]; deliveries: Delivery[] }>(`${leadPath(id)}/workflows`),
   appraisal: (id: string, data: unknown) => fetchApi<Appraisal>(`${leadPath(id)}/appraisals`, body('POST', data)),
-  tradeLookup: (id: string, rooftop: string, state: string, identifier: { rego: string } | { vin: string }) =>
-    fetchApi<VehicleInfo>(`/vehicle-lookup?${new URLSearchParams({ leadId: id, rooftop, state, tradeIn: 'true', ...identifier })}`),
-  tradePpsr: (id: string, vin: string) => fetchApi<PPSR>(`${leadPath(id)}/appraisals/check-vehicle`, body('POST', { vin })),
+  tradeLookup: (rooftop: string, state: string, identifier: { rego: string } | { vin: string }) =>
+    fetchApi<VehicleInfo & { ppsr: PPSR }>(`/appraisals/vehicle-lookup?rooftop=${query(rooftop)}`, {
+      ...body('POST', { state, ...identifier }), timeoutMs: 48000,
+    }),
   suggestDamage: (id: string, photoId: string) => fetchApi<{ condition: string; notes: string }>(`${leadPath(id)}/appraisals/damage-suggestion`, body('POST', { photoId })),
   deal: (id: string, data: unknown) => fetchApi<Deal>(`${leadPath(id)}/deals`, body('POST', data)),
   quote: (id: string, data: unknown) => fetchApi<{ id: string; reference: string }>(`/inventory/vehicles/${query(id)}/quotes`, { ...body('POST', data), timeoutMs: 85000 }),

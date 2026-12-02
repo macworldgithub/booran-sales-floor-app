@@ -2,9 +2,9 @@ import React from 'react';
 import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { colors } from '../../theme/theme';
 
-export function WorkflowButton({ label, onPress, disabled, selected }: { label: string; onPress: () => void; disabled?: boolean; selected?: boolean }) {
-  return <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled, selected }} onPress={onPress} disabled={disabled} style={[styles.button, selected && styles.selected, disabled && !selected && styles.disabled]}>
-    <Text style={[styles.buttonText, selected && styles.selectedText]}>{label}</Text>
+export function WorkflowButton({ label, onPress, disabled, selected, primary }: { label: string; onPress: () => void; disabled?: boolean; selected?: boolean; primary?: boolean }) {
+  return <TouchableOpacity accessibilityRole="button" accessibilityState={{ disabled, selected }} onPress={onPress} disabled={disabled} style={[styles.button, primary && styles.primary, selected && styles.selected, disabled && !selected && styles.disabled]}>
+    <Text style={[styles.buttonText, (primary || selected) && styles.selectedText, primary && styles.primaryText]}>{label}</Text>
   </TouchableOpacity>;
 }
 
@@ -31,6 +31,8 @@ export const workflowStyles = StyleSheet.create({
 const styles = StyleSheet.create({
   button: { borderRadius: 10, backgroundColor: '#eaf0f7', paddingVertical: 10, paddingHorizontal: 12, minHeight: 40, justifyContent: 'center', alignSelf: 'flex-start', maxWidth: '100%', flexShrink: 1 },
   buttonText: { fontWeight: '700', fontSize: 13, lineHeight: 18, color: '#17437a', flexShrink: 1 },
+  primary: { alignSelf: 'stretch', minHeight: 48, backgroundColor: '#17437a' },
+  primaryText: { textAlign: 'center', fontSize: 15 },
   selected: { backgroundColor: colors.graphite },
   selectedText: { color: '#fff' },
   disabled: { opacity: 0.5 },
