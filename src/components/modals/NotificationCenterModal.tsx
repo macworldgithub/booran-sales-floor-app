@@ -23,6 +23,7 @@ import { useAuth } from '../../context/AuthContext';
 import { fetchApi, leadApi } from '../../services/api';
 import { disablePush, enablePush, readPushRegistration } from '../../services/devicePush';
 import { WorkflowButton, workflowStyles } from '../common/WorkflowControls';
+import type { useAssignmentAlerts } from '../../context/useAssignmentAlerts';
 
 interface NotificationCenterModalProps {
   isOpen: boolean;
@@ -30,6 +31,7 @@ interface NotificationCenterModalProps {
   summary: UnifiedSummary | null;
   onNavigateTab: (tab: string) => void;
   onOpenLead: (lead: Lead) => void;
+  assignments: ReturnType<typeof useAssignmentAlerts>;
 }
 
 const categories = [['high_buyer', 'High buyer'], ['price_objection', 'Price objection'], ['high_risk', 'High risk']];
@@ -40,6 +42,7 @@ export function NotificationCenterModal({
   summary,
   onNavigateTab,
   onOpenLead,
+  assignments,
 }: NotificationCenterModalProps) {
   const insets = useSafeAreaInsets();
   const { selectedRooftop, user } = useAuth();
@@ -55,7 +58,7 @@ export function NotificationCenterModal({
     let active = true;
     setEnabled(null); setAlerts([]); setError('');
     const load = () => fetchApi<typeof alerts>(`/lead-alerts?limit=20&rooftop=${encodeURIComponent(selectedRooftop)}`).then(result => {
-      if (active) setAlerts(result.data || []);
+      if (active) setAlerts((result.data || []).filter(alert => alert.kind !== 'lead_assignment'));
     }).catch(reason => { if (active) setError(reason.message); });
     void load();
     void readPushRegistration().then(token => { if (active) setPush(Boolean(token)); }).catch(() => {});
@@ -112,6 +115,27 @@ export function NotificationCenterModal({
           </View>
 
           <ScrollView style={styles.contentScroll} showsVerticalScrollIndicator={false}>
+            {(assignments.total > 0 || assignments.error) && <View style={workflowStyles.card}>
+              <Text style={workflowStyles.title}>New assignments ({assignments.total} unread)</Text>
+              {assignments.error && <>
+                <Text accessibilityRole="alert" style={workflowStyles.error}>{assignments.error}</Text>
+                <WorkflowButton label="Retry assignments" disabled={busy} onPress={assignments.refresh} />
+              </>}
+              {assignments.items.map(alert => <View key={alert._id} style={workflowStyles.card}>
+                <Text style={workflowStyles.title}>{alert.title} · {alert.customer}</Text>
+                <Text style={workflowStyles.text}>{alert.dealership}{alert.assigned_by_name ? ` · Assigned by ${alert.assigned_by_name}` : ''} · {new Date(alert.createdAt).toLocaleString('en-AU', { timeZone: 'Australia/Melbourne' })}</Text>
+                <View style={workflowStyles.row}>
+                  <WorkflowButton label="Open customer" disabled={busy} onPress={() => run(async () => {
+                    const result = await leadApi.getLead(alert.lead_id);
+                    if (!result.data) throw new Error('This customer is no longer assigned to you.');
+                    await assignments.read(alert._id);
+                    onClose(); onOpenLead(result.data);
+                  })} />
+                  <WorkflowButton label="Mark as Read" disabled={busy} onPress={() => run(() => assignments.read(alert._id))} />
+                </View>
+              </View>)}
+              {assignments.total > assignments.items.length && <Text style={workflowStyles.text}>Showing the latest {assignments.items.length} unread assignments.</Text>}
+            </View>}
             <View style={workflowStyles.card}>
               <Text style={workflowStyles.title}>Lead activity</Text>
               <WorkflowButton label={push ? 'Disable push alerts on this device' : 'Enable push alerts on this device'} disabled={busy} onPress={() => run(async () => {

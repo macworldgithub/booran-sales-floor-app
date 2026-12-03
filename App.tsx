@@ -12,6 +12,7 @@ import { StatusBar as ExpoStatusBar } from 'expo-status-bar';
 import * as Notifications from 'expo-notifications';
 
 import { AuthProvider, useAuth } from './src/context/AuthContext';
+import { useAssignmentAlerts } from './src/context/useAssignmentAlerts';
 import { Header } from './src/components/common/Header';
 import { BottomNav } from './src/components/common/BottomNav';
 import { MobileNav } from './src/components/common/MobileNav';
@@ -44,6 +45,7 @@ import { melbourneDate } from './src/services/dates';
 
 function MainSalesFloorApp() {
   const { user, isAuthenticated, isLoading: authLoading, selectedRooftop, logout } = useAuth();
+  const assignments = useAssignmentAlerts(selectedRooftop, isAuthenticated && Boolean(user?.role === 'sales_consultant' || user?.canAllocate));
 
   // Navigation state
   const [activeTab, setActiveTab] = useState<string>('today');
@@ -192,7 +194,7 @@ function MainSalesFloorApp() {
   );
 
   const unreadNotifications = Boolean(
-    (unifiedSummary?.crm?.newLeads ?? 0) > 0 ||
+    assignments.total > 0 || (unifiedSummary?.crm?.newLeads ?? 0) > 0 ||
       (unifiedSummary?.inventory?.openActionItems ?? 0) > 0
   );
 
@@ -203,7 +205,7 @@ function MainSalesFloorApp() {
       {/* Header */}
       <Header
         onOpenMobileNav={() => setIsMobileNavOpen(true)}
-        onOpenNotifications={() => setIsNotificationsOpen(true)}
+        onOpenNotifications={() => { assignments.refresh(); setIsNotificationsOpen(true); }}
         onOpenAddProspect={() => setIsAddProspectOpen(true)}
         onSelectLead={(l) => setSelectedLead(l)}
         onSelectVehicle={(v) => setSelectedVehicle(v)}
@@ -213,6 +215,13 @@ function MainSalesFloorApp() {
 
       {/* Main View Container */}
       <View style={styles.mainView}>
+        {assignments.total > 0 && (activeTab === 'today' || activeTab === 'calendar') && <View style={styles.assignmentBanner}>
+          <Text accessibilityLiveRegion="polite" style={styles.assignmentTitle}>
+            {assignments.total === 1 ? '1 new assignment' : `${assignments.total} new assignments`} for you
+          </Text>
+          {!!assignments.items[0] && <Text style={styles.assignmentTitle} numberOfLines={2}>{assignments.items[0].title} · {assignments.items[0].customer}</Text>}
+          <WorkflowButton label="Review assignments" onPress={() => { assignments.refresh(); setIsNotificationsOpen(true); }} />
+        </View>}
         {activeTab === 'today' && (
           <TodayView
             leads={leads}
@@ -357,10 +366,12 @@ function MainSalesFloorApp() {
       />}
 
       <NotificationCenterModal
+        key={selectedRooftop}
         onOpenLead={setSelectedLead}
         isOpen={isNotificationsOpen}
         onClose={() => setIsNotificationsOpen(false)}
         summary={unifiedSummary}
+        assignments={assignments}
         onNavigateTab={(tab) => setActiveTab(tab)}
       />
 
@@ -408,6 +419,8 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     backgroundColor: '#f4f5f7',
   },
+  assignmentBanner: { backgroundColor: '#eff6ff', borderColor: '#bfdbfe', borderWidth: 1, borderRadius: 12, marginHorizontal: 12, marginTop: 8, padding: 10, gap: 4 },
+  assignmentTitle: { color: '#1e3a8a', fontSize: 14, fontWeight: '600' },
   splashContainer: {
     flex: 1,
     backgroundColor: '#171b22',
