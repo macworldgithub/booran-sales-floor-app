@@ -12,7 +12,9 @@ const typeByExtension: Record<string, string> = {
 export async function uploadMedia(leadId: string, asset: ImagePickerAsset, purpose?: 'inspection' | 'licence', recorded = false) {
   const file = new File(asset.uri);
   const name = asset.fileName || file.name;
-  const contentType = asset.mimeType || typeByExtension[name.split('.').at(-1)?.toLowerCase() || ''];
+  const mime = asset.mimeType?.toLowerCase();
+  const contentType = mime === 'image/jpg' ? 'image/jpeg' : mime && mime !== 'application/octet-stream' ? mime
+    : typeByExtension[name.split('.').at(-1)?.toLowerCase() || ''];
   if (!contentType) throw new Error('Choose a supported photo or video.');
   if (contentType.startsWith('video/') && (asset.duration ? asset.duration > 180000 : !recorded)) {
     throw new Error('Choose a video of three minutes or less.');

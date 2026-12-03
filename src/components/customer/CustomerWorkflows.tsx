@@ -9,7 +9,7 @@ import { useAuth } from '../../context/AuthContext';
 import { WorkflowButton, WorkflowField, workflowStyles as styles } from '../common/WorkflowControls';
 import { Signature, SignaturePad } from './SignaturePad';
 
-type Panel = 'profile' | 'appraisal' | 'trade' | 'deal' | 'delivery' | 'task';
+type Panel = 'profile' | 'appraisal' | 'trade' | 'history' | 'deal' | 'delivery' | 'task';
 type Section = { section: string; condition: string; notes: string; photoIds: string[]; suggestions: string[] };
 const sides = [['front','Front three-quarter'], ['right','Right side'], ['rear','Rear'], ['left','Left side'], ['interior','Interior'], ['odometer','Odometer'], ['damage','Damage close-up'], ['tyres','Tyres']];
 const blankSections = () => sides.map(([section]) => ({ section, condition: 'unchecked', notes: '', photoIds: [], suggestions: [] }));
@@ -87,23 +87,23 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
     return new Date(input.trim()).toISOString();
   };
   const updateSection = (next: Partial<Section>) => setSections(items => items.map((item, index) => index === side ? { ...item, ...next } : item));
-  const capture = async (target: 'walkaround' | 'licence') => {
-    const permission = await ImagePicker.requestCameraPermissionsAsync();
-    if (!permission.granted) throw new Error('Allow camera access to capture an inspection photo.');
-    const result = await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.45 });
+  const capture = async (target: 'walkaround' | 'licence', fromGallery = false) => {
+    if (!fromGallery) {
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) throw new Error('Allow camera access to capture an inspection photo.');
+    }
+    const options = { mediaTypes: ['images'] as ['images'], quality: 0.45 };
+    const result = fromGallery ? await ImagePicker.launchImageLibraryAsync(options) : await ImagePicker.launchCameraAsync(options);
     if (result.canceled) return;
     const media = await uploadMedia(lead._id, result.assets[0], target === 'licence' ? 'licence' : 'inspection');
     if (target === 'licence') setLicence(media.id);
     else {
       updateSection({ photoIds: [...sections[side].photoIds, media.id] });
       if (panel === 'trade') {
-        try {
-          const analysis = (await workflows.suggestDamage(lead._id, media.id)).data;
-          if (analysis) updateSection({
-            condition: section.condition === 'damage' ? 'damage' : analysis.condition,
-            suggestions: [...section.suggestions, analysis.notes],
-          });
-        } catch { setError('Photo saved. AI analysis is unavailable. Add condition notes.'); }
+        void workflows.suggestDamage(lead._id, media.id).then(({ data }) => {
+          if (data) setSections(items => items.map(item => item.photoIds.includes(media.id)
+            ? { ...item, condition: item.condition === 'damage' ? 'damage' : data.condition, suggestions: [...item.suggestions, data.notes] } : item));
+        }).catch(() => {});
       }
     }
   };
@@ -176,7 +176,7 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
     {open && <>
       <WorkflowButton label="New Trade-In" primary selected={panel === 'trade'} disabled={busy} onPress={() => { if (panel !== 'trade') openPanel('trade'); }} />
       <View style={styles.row}>
-        {([['profile', 'Profile'], ['appraisal', 'I-Appraise'], ['deal', 'Deals'], ['delivery', 'Delivery']] as const).map(([id, label]) =>
+        {([['profile', 'Profile'], ['appraisal', 'I-Appraise'], ['history', 'Trade-in history'], ['deal', 'Deals'], ['delivery', 'Delivery']] as const).map(([id, label]) =>
           <WorkflowButton key={id} label={label} disabled={busy || panel === id} onPress={() => openPanel(id)} />)}
         {user?.canAllocate && <WorkflowButton label="Manager task" disabled={busy || panel === 'task'} onPress={() => openPanel('task')} />}
       </View>
@@ -235,6 +235,7 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
           <WorkflowButton label="Clear" onPress={() => updateSection({ condition: 'clear' })} disabled={busy} />
           <WorkflowButton label="Mark damage" onPress={() => updateSection({ condition: 'damage' })} disabled={busy} />
           <WorkflowButton label="Capture photo" onPress={() => run(() => capture('walkaround'))} disabled={busy || section.photoIds.length >= 2} />
+          <WorkflowButton label="Choose from gallery" onPress={() => run(() => capture('walkaround', true))} disabled={busy || section.photoIds.length >= 2} />
           <WorkflowButton label="Suggest damage from last photo" disabled={busy || !section.photoIds.length} onPress={() => run(async () => {
             const result = await workflows.suggestDamage(lead._id, section.photoIds[section.photoIds.length - 1]);
             if (result.data) {
@@ -249,7 +250,8 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
             {photoButton(id, `Review photo ${index + 1}`)}
             <WorkflowButton label="Remove photo" disabled={busy} onPress={() => { updateSection({ photoIds: section.photoIds.filter(item => item !== id), suggestions: [] }); setReviewTrade(false); }} />
           </View>)}
-          <WorkflowButton label="Review trade-in" disabled={busy || !vehicle.vin || !vehicle.year || !vehicle.make || !vehicle.model || vehicle.odometer === undefined ||
+          <Text style={styles.text}>{sections.reduce((total, item) => total + item.photoIds.length, 0)} photos attached</Text>
+          <WorkflowButton label="Continue to review" primary disabled={busy || !vehicle.vin || !vehicle.year || !vehicle.make || !vehicle.model || vehicle.odometer === undefined ||
             !sections.some(item => item.photoIds.length)} onPress={() => run(async () => {
               if (!tradeCheck) await readTradeVehicle(true);
               setReviewTrade(true);
@@ -272,11 +274,20 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
         </>}
         <WorkflowButton label="Save inspection" disabled={busy || (!vehicle.rego && !vehicle.vin)} onPress={() => run(() => saveAppraisal(false))} />
         </>}
+      </View>}
+      {panel === 'history' && <View style={styles.group}>
+        <Text style={styles.label}>Trade-ins linked to this customer</Text>
+        {!appraisals.length && <Text style={styles.text}>No trade-ins recorded.</Text>}
         {appraisals.map(row => <View key={row._id} style={styles.group}>
           <Text style={styles.label}>{[row.rego || row.vin, row.make, row.model].filter(Boolean).join(' · ')}</Text>
           <Text style={styles.text}>{ppsrLabel(row.ppsr)} {row.notes || ''}</Text>
           {row.valuation && <Text style={styles.text}>Approved allowance · ${(row.valuation.amount_cents / 100).toFixed(2)}</Text>}
           {row.submitted_for_valuation_at && !row.valuation && <Text style={styles.text}>Awaiting valuation</Text>}
+          {deals.some(deal => deal.appraisal_id === row._id && deal.status !== 'cancelled')
+            ? <Text style={styles.text}>Linked to a deal</Text>
+            : canUseTrade(row) && <WorkflowButton label="Push to Deal" primary disabled={busy} onPress={() => {
+              setVehicle({}); setStockNumber(''); setAppraisalId(row._id); openPanel('deal');
+            }} />}
           {!!row.ai_summary && <Text style={styles.text}>{row.ai_summary}</Text>}
           {row.internalDrive && <Text style={styles.text}>Test drive · {new Date(row.internalDrive.when).toLocaleString()} · {row.internalDrive.driver}</Text>}
           {row.loanCar && <Text style={styles.text}>Loan-car form signed by {row.loanCar.signer}</Text>}
@@ -301,7 +312,8 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
             label={`${row.rego || row.vin || 'Inspection'}${row.valuation ? ` · $${(row.valuation.amount_cents / 100).toFixed(2)}` : ''}`}
             disabled={busy || appraisalId === row._id} onPress={() => setAppraisalId(row._id)} />)}
         </View>
-        <WorkflowButton label="Register deal" disabled={busy} onPress={() => run(async () => {
+        <WorkflowButton label="Register deal" disabled={busy || !stockNumber.trim() && !vehicle.vin ||
+          Boolean(appraisalId && deals.some(deal => deal.appraisal_id === appraisalId && deal.status !== 'cancelled'))} onPress={() => run(async () => {
           await workflows.deal(lead._id, {
             ...vehicle, stockNumber, appraisalId: appraisalId || undefined, withoutAppraisal: !appraisalId, notes,
             salePrice: salePrice.trim() ? Number(salePrice) : undefined,

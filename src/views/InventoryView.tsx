@@ -249,7 +249,7 @@ export function InventoryView({ onSelectVehicle }: InventoryViewProps) {
                 <View style={styles.cardHeader}>
                   <View style={styles.vehicleInfo}>
                     <Text style={styles.vehicleTitle}>
-                      {v.year} {v.make} {v.model} {v.variant || ''}
+                      {v.sourceTitle || [v.year, v.make, v.model, v.variant].filter(Boolean).join(' ') || 'Vehicle details unavailable'}
                     </Text>
                     <Text style={styles.vehicleLocation} numberOfLines={1}>
                       {v.rooftopName} · Stock #{v.stockNumber}
@@ -258,7 +258,7 @@ export function InventoryView({ onSelectVehicle }: InventoryViewProps) {
 
                   <View style={styles.priceColumn}>
                     <Text style={styles.priceText}>
-                      ${(v.advertisedPrice || 0).toLocaleString()}
+                      {v.advertisedPrice == null ? 'Price unavailable' : `$${v.advertisedPrice.toLocaleString()}`}
                     </Text>
                     <Text style={styles.grossText}>
                       +${(v.potentialGross || 0).toLocaleString()} gross
@@ -326,7 +326,7 @@ export function InventoryView({ onSelectVehicle }: InventoryViewProps) {
                   {/* Holding cost badge */}
                   {user?.viewCost && <View style={[styles.badge, { backgroundColor: '#fef3c7' }]}>
                     <Text style={[styles.badgeText, { color: '#b45309' }]}>
-                      ${(v.accumulatedHoldingCost || (v.daysInStock * 25)).toLocaleString()} hold
+                      {v.accumulatedHoldingCost == null ? 'Holding cost incomplete' : `$${v.accumulatedHoldingCost.toLocaleString()} holding`}
                     </Text>
                   </View>}
                 </View>

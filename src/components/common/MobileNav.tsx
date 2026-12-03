@@ -77,7 +77,10 @@ export function MobileNav({
       : []),
   ];
 
-  const allDealershipOptions = ['All Locations', ...locations];
+  const clusterSites = ['BYD South Morang', 'South Morang Hyundai'];
+  const allDealershipOptions = clusterSites.every(site => locations.includes(site))
+    ? ['South Morang Cluster', ...clusterSites, ...locations.filter(site => !clusterSites.includes(site)), 'All Locations']
+    : ['All Locations', ...locations];
 
   const handleSelectTab = (tabId: string) => {
     setActiveTab(tabId);

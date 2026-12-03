@@ -338,7 +338,7 @@ export function TodayView({
               <View style={styles.rowContent}>
                 <View style={styles.vehicleTitleRow}>
                   <Text style={styles.vehicleTitle}>
-                    {v.year} {v.make} {v.model} {v.variant || ''}
+                    {v.sourceTitle || [v.year, v.make, v.model, v.variant].filter(Boolean).join(' ') || 'Vehicle details unavailable'}
                   </Text>
                 </View>
 
@@ -351,11 +351,11 @@ export function TodayView({
                     <Text style={styles.agingPillText}>{v.daysInStock} Days in Stock</Text>
                   </View>
 
-                  <View style={styles.holdingPill}>
+                  {user?.viewCost && <View style={styles.holdingPill}>
                     <Text style={styles.holdingPillText}>
-                      ${(v.accumulatedHoldingCost || (v.daysInStock * 25)).toLocaleString()} holding
+                      {v.accumulatedHoldingCost == null ? 'Holding cost incomplete' : `$${v.accumulatedHoldingCost.toLocaleString()} holding`}
                     </Text>
-                  </View>
+                  </View>}
                 </View>
               </View>
 

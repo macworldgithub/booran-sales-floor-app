@@ -148,7 +148,7 @@ export function VehicleDetailModal({
               </View>
 
               <Text style={styles.vehicleTitle} numberOfLines={2}>
-                {vehicle.year} {vehicle.make} {vehicle.model} {vehicle.variant || ''}
+                {vehicle.sourceTitle || [vehicle.year, vehicle.make, vehicle.model, vehicle.variant].filter(Boolean).join(' ') || 'Vehicle details unavailable'}
               </Text>
               <Text style={styles.vehicleSubtitle}>
                 Stock #{vehicle.stockNumber} · VIN: {vehicle.vin}
@@ -198,7 +198,7 @@ export function VehicleDetailModal({
                 <View style={styles.metricBox}>
                   <Text style={styles.metricBoxLabel}>VEHICLE COST</Text>
                   <Text style={styles.metricBoxValue}>
-                    ${(vehicle.vehicleCost || vehicle.totalStockCost || 0).toLocaleString()}
+                    {(vehicle.vehicleCost ?? vehicle.totalStockCost) == null ? 'Missing' : `$${(vehicle.vehicleCost ?? vehicle.totalStockCost)?.toLocaleString()}`}
                   </Text>
                 </View>
 
@@ -222,14 +222,14 @@ export function VehicleDetailModal({
                 <View style={styles.metricBox}>
                   <Text style={styles.metricBoxLabel}>HOLDING COST / DAY</Text>
                   <Text style={styles.metricBoxValue}>
-                    ${(vehicle.holdingCostPerDay || 25).toFixed(2)}
+                    {vehicle.holdingCostPerDay == null ? 'Incomplete' : `$${vehicle.holdingCostPerDay.toFixed(2)}`}
                   </Text>
                 </View>
 
                 <View style={styles.metricBox}>
                   <Text style={styles.metricBoxLabel}>ACCUMULATED HOLDING</Text>
                   <Text style={[styles.metricBoxValue, { color: colors.amber }]}>
-                    ${(vehicle.accumulatedHoldingCost || (vehicle.daysInStock * 25)).toLocaleString()}
+                    {vehicle.accumulatedHoldingCost == null ? 'Incomplete' : `$${vehicle.accumulatedHoldingCost.toLocaleString()}`}
                   </Text>
                 </View>
 

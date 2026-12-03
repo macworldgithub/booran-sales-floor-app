@@ -8,6 +8,7 @@ export type VehicleInfo = { rego?: string; vin?: string; make?: string; model?: 
 export type PPSR = { status: 'clear' | 'encumbered' | 'error'; vin: string; checkedAt: string; reference?: string; error?: string };
 export type Deal = VehicleInfo & {
   _id: string; status: 'registered' | 'completed' | 'cancelled'; stockNumber: string;
+  appraisal_id?: string | null;
   ppsr?: PPSR; appraisal_ppsr?: PPSR; export_reference?: string;
   sale_price_cents?: number; gross_cents?: number; trade_allowance_cents?: number;
 };

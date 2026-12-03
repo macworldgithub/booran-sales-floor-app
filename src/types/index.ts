@@ -112,6 +112,7 @@ export interface Vehicle {
   vin: string;
   make: string;
   model: string;
+  sourceTitle?: string;
   variant?: string;
   year?: number;
   colour?: string;
@@ -125,8 +126,8 @@ export interface Vehicle {
   vehicleCost?: number;
   totalStockCost?: number;
   potentialGross?: number;
-  accumulatedHoldingCost?: number;
-  holdingCostPerDay?: number;
+  accumulatedHoldingCost?: number | null;
+  holdingCostPerDay?: number | null;
   dateInStock?: string;
   daysInStock: number;
   agingBucket: '0-30' | '31-45' | '46-60' | '61-90' | '90+' | string;
