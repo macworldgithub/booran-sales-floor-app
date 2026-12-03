@@ -37,6 +37,7 @@ import { NotificationCenterModal } from './src/components/modals/NotificationCen
 import { SettingsModal } from './src/components/modals/SettingsModal';
 import { DeliveryCentre } from './src/components/common/DeliveryCentre';
 import { WorkflowButton } from './src/components/common/WorkflowControls';
+import { TradePriceBanner } from './src/components/common/TradePriceBanner';
 
 import { Lead, Vehicle, ActionItem, Appointment, UnifiedSummary } from './src/types';
 import { leadApi, inventoryApi, appointmentApi, unifiedApi } from './src/services/api';
@@ -215,6 +216,11 @@ function MainSalesFloorApp() {
 
       {/* Main View Container */}
       <View style={styles.mainView}>
+        {user?.canAllocate && activeTab === 'today' && <TradePriceBanner onOpenLead={async id => {
+          const result = await leadApi.getLead(id);
+          if (!result.data) throw new Error('Trade-in customer unavailable.');
+          setSelectedLead(result.data);
+        }} />}
         {assignments.total > 0 && (activeTab === 'today' || activeTab === 'calendar') && <View style={styles.assignmentBanner}>
           <Text accessibilityLiveRegion="polite" style={styles.assignmentTitle}>
             {assignments.total === 1 ? '1 new assignment' : `${assignments.total} new assignments`} for you

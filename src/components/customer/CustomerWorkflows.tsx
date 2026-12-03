@@ -92,7 +92,8 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
       const permission = await ImagePicker.requestCameraPermissionsAsync();
       if (!permission.granted) throw new Error('Allow camera access to capture an inspection photo.');
     }
-    const options = { mediaTypes: ['images'] as ['images'], quality: 0.45 };
+    const options: ImagePicker.ImagePickerOptions = { mediaTypes: ['images'], quality: 0.7,
+      preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible };
     const result = fromGallery ? await ImagePicker.launchImageLibraryAsync(options) : await ImagePicker.launchCameraAsync(options);
     if (result.canceled) return;
     const media = await uploadMedia(lead._id, result.assets[0], target === 'licence' ? 'licence' : 'inspection');
@@ -135,7 +136,11 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
       if (identity) { setTradeCheck(undefined); setReviewTrade(false); }
     }} />;
   const section = sections[side];
+  const photoCount = sections.reduce((total, item) => total + item.photoIds.length, 0);
+  const anglesCaptured = sections.filter(item => item.photoIds.length > 0).length;
+  const tradeReady = Boolean(vehicle.vin && vehicle.year && vehicle.make && vehicle.model && vehicle.odometer !== undefined);
   async function saveAppraisal(submitForValuation: boolean) {
+    if (submitForValuation && (!tradeReady || !photoCount)) throw new Error('Confirm the vehicle details and add at least one photo before submitting.');
     if (submitForValuation && !notes.trim() && !sections.some(item => item.notes.trim() || item.suggestions.some(Boolean))) {
       throw new Error('Review the photos and add condition notes before submitting.');
     }
@@ -225,12 +230,12 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
         </>}
         <WorkflowField label={panel === 'deal' ? 'Deal notes' : 'Staff condition notes'} value={notes} onChangeText={setNotes} />
       </View>}
-      {(panel === 'appraisal' || panel === 'trade') && <View style={styles.group}>
+      {(panel === 'appraisal' || panel === 'trade') && !(panel === 'trade' && reviewTrade) && <View style={styles.group}>
         <Text style={styles.label}>Walk-around inspection</Text>
         <View style={styles.row}>
           {sides.map(([key, label], index) => <WorkflowButton key={key} label={label} disabled={busy || side === index} onPress={() => { setSide(index); setReviewTrade(false); }} />)}
         </View>
-        <Text style={styles.text}>{section.section} · {section.condition} · {section.photoIds.length} photos</Text>
+        <Text style={styles.text}>{panel === 'trade' ? `Photo ${side + 1} of ${sides.length} · ${sides[side][1]}` : section.section} · {section.condition} · {section.photoIds.length} photos</Text>
         <View style={styles.row}>
           <WorkflowButton label="Clear" onPress={() => updateSection({ condition: 'clear' })} disabled={busy} />
           <WorkflowButton label="Mark damage" onPress={() => updateSection({ condition: 'damage' })} disabled={busy} />
@@ -250,20 +255,12 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
             {photoButton(id, `Review photo ${index + 1}`)}
             <WorkflowButton label="Remove photo" disabled={busy} onPress={() => { updateSection({ photoIds: section.photoIds.filter(item => item !== id), suggestions: [] }); setReviewTrade(false); }} />
           </View>)}
-          <Text style={styles.text}>{sections.reduce((total, item) => total + item.photoIds.length, 0)} photos attached</Text>
-          <WorkflowButton label="Continue to review" primary disabled={busy || !vehicle.vin || !vehicle.year || !vehicle.make || !vehicle.model || vehicle.odometer === undefined ||
-            !sections.some(item => item.photoIds.length)} onPress={() => run(async () => {
-              if (!tradeCheck) await readTradeVehicle(true);
-              setReviewTrade(true);
-            })} />
-          {reviewTrade && <View style={styles.group}>
-            <Text style={styles.label}>{vehicle.year} {vehicle.make} {vehicle.model} · {vehicle.odometer} km</Text>
-            <Text style={styles.label}>AI condition summary</Text>
-            {sections.some(item => item.suggestions.some(Boolean))
-              ? sections.map(item => item.suggestions.filter(Boolean).map((summary, index) => <Text key={`${item.section}:${index}`} style={styles.text}>{item.section} · {summary}</Text>))
-              : <Text style={styles.text}>AI analysis unavailable. Add your own assessment.</Text>}
-            <WorkflowButton label="Submit for valuation" disabled={busy} onPress={() => run(() => saveAppraisal(true))} />
-          </View>}
+          <Text accessibilityLiveRegion="polite" style={styles.text}>{anglesCaptured} of {sides.length} angles photographed · {photoCount} photos attached</Text>
+          <View style={styles.row}>
+            {side > 0 && <WorkflowButton label="Previous photo" disabled={busy} onPress={() => setSide(side - 1)} />}
+            {side < sides.length - 1 && <WorkflowButton label={section.photoIds.length ? 'Next photo' : 'Skip angle'} primary disabled={busy} onPress={() => setSide(side + 1)} />}
+            <WorkflowButton label="Review trade-in" primary={side === sides.length - 1} disabled={busy} onPress={() => { setPhoto(''); setReviewTrade(true); }} />
+          </View>
         </> : <>
         <WorkflowButton label={licence ? 'Replace licence photo' : 'Scan licence photo'} onPress={() => run(() => capture('licence'))} disabled={busy} />
         <WorkflowField label="Internal test drive time (optional, ISO with timezone)" value={internalDrive} onChangeText={setInternalDrive} />
@@ -274,6 +271,26 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
         </>}
         <WorkflowButton label="Save inspection" disabled={busy || (!vehicle.rego && !vehicle.vin)} onPress={() => run(() => saveAppraisal(false))} />
         </>}
+      </View>}
+      {panel === 'trade' && reviewTrade && <View style={styles.group}>
+        <Text style={styles.label}>Review trade-in</Text>
+        <Text style={styles.text}>{[vehicle.year, vehicle.make, vehicle.model, vehicle.variant].filter(Boolean).join(' ')} · {vehicle.odometer ?? '—'} km</Text>
+        <Text style={styles.text}>Attached to {lead.name} · {lead.dealership}</Text>
+        <View style={styles.row}>{sections.flatMap((item, index) => item.photoIds.map((id, photoIndex) => photoButton(id, `${sides[index][1]} ${photoIndex + 1}`)))}</View>
+        {!!photo && <Image accessibilityLabel="Private inspection photo" resizeMode="contain" style={{ width: '100%', height: 230 }}
+          source={authorisedImage(`/leads/${lead._id}/media/${photo}/content`)} />}
+        <Text style={styles.label}>AI condition summary</Text>
+        {sections.some(item => item.suggestions.some(Boolean))
+          ? sections.map(item => item.suggestions.filter(Boolean).map((summary, index) => <Text key={`${item.section}:${index}`} style={styles.text}>{item.section} · {summary}</Text>))
+          : <Text style={styles.text}>Add your condition assessment if photo analysis is pending or unavailable.</Text>}
+        {(!tradeReady || !photoCount) && <Text style={styles.text}>Confirm the vehicle details and attach at least one photo before submitting.</Text>}
+        <View style={styles.row}>
+          <WorkflowButton label="Back to photos" disabled={busy} onPress={() => setReviewTrade(false)} />
+          <WorkflowButton label="Submit for valuation" primary disabled={busy || !tradeReady || !photoCount} onPress={() => run(async () => {
+            if (!tradeCheck) await readTradeVehicle(true);
+            await saveAppraisal(true);
+          })} />
+        </View>
       </View>}
       {panel === 'history' && <View style={styles.group}>
         <Text style={styles.label}>Trade-ins linked to this customer</Text>
