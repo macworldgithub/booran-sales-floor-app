@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator } from 'react-native';
-import { Pencil, Plus } from 'lucide-react-native';
+import * as Clipboard from 'expo-clipboard';
+import { Copy, Pencil, Plus } from 'lucide-react-native';
 import { Lead } from '../../types';
 import { leadApi } from '../../services/api';
 import { colors } from '../../theme/theme';
+import { displayCustomerPhone } from '../../utils/phoneDisplay';
 
 interface CustomerPhoneEditorProps {
   lead: Lead;
@@ -18,15 +20,26 @@ export function CustomerPhoneEditor({
   onUpdated,
   onEditingChange,
 }: CustomerPhoneEditorProps) {
-  const number = lead.phone || lead.customer_phone || '';
+  const number = displayCustomerPhone(lead.phone || lead.customer_phone);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(number);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [copyResult, setCopyResult] = useState<{ number: string; copied: boolean }>();
 
   useEffect(() => {
     if (!editing) setDraft(number);
   }, [number, editing]);
+
+  const copyNumber = async () => {
+    setCopyResult(undefined);
+    try {
+      const copied = await Clipboard.setStringAsync(number, { android: { isSensitive: true } });
+      setCopyResult({ number, copied });
+    } catch {
+      setCopyResult({ number, copied: false });
+    }
+  };
 
   const handleSave = async () => {
     if (saving || disabled) return;
@@ -94,11 +107,21 @@ export function CustomerPhoneEditor({
   return (
     <View style={styles.viewContainer}>
       <Text style={styles.metaLabel}>MOBILE</Text>
-      <Text style={styles.phoneText}>{number || 'Not provided'}</Text>
+      <View style={styles.phoneRow}>
+        <Text selectable style={styles.phoneText}>{number || 'Not provided'}</Text>
+        {!!number && <TouchableOpacity accessibilityRole="button" accessibilityLabel="Copy mobile number" onPress={copyNumber} style={styles.copyTrigger}>
+          <Copy size={13} color={colors.blue} />
+          <Text style={styles.copyLabel}>Copy</Text>
+        </TouchableOpacity>}
+      </View>
+      {copyResult?.number === number && <Text accessibilityLiveRegion="polite" style={styles.copyStatus}>
+        {copyResult.copied ? 'Copied to clipboard' : 'Could not copy. Select the number to copy it.'}
+      </Text>}
       <TouchableOpacity
         disabled={disabled}
         onPress={() => {
           setError('');
+          setCopyResult(undefined);
           setEditing(true);
           onEditingChange?.(true);
         }}
@@ -130,6 +153,27 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: colors.textPrimary,
     marginTop: 2,
+  },
+  phoneRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: 8,
+  },
+  copyTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 44,
+    gap: 4,
+  },
+  copyLabel: {
+    color: colors.blue,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  copyStatus: {
+    color: colors.textSecondary,
+    fontSize: 11,
   },
   editTrigger: {
     flexDirection: 'row',
