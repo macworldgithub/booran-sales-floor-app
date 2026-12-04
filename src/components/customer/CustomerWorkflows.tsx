@@ -11,7 +11,13 @@ import { Signature, SignaturePad } from './SignaturePad';
 
 type Panel = 'profile' | 'appraisal' | 'trade' | 'history' | 'deal' | 'delivery' | 'task';
 type Section = { section: string; condition: string; notes: string; photoIds: string[]; suggestions: string[] };
-const sides = [['front','Front three-quarter'], ['right','Right side'], ['rear','Rear'], ['left','Left side'], ['interior','Interior'], ['odometer','Odometer'], ['damage','Damage close-up'], ['tyres','Tyres']];
+const sides = [['front','Front three-quarter'], ['right','Right side'], ['rear','Rear'], ['left','Left side'], ['interior','Interior'], ['odometer','Odometer'], ['damage','Damage or condition close-up'], ['tyres','Tyres']];
+const melbourneTime = new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Melbourne', dateStyle: 'medium', timeStyle: 'short' });
+const formatMelbourne = (value: string) => {
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? ` · ${melbourneTime.format(time)} Melbourne time` : '';
+};
+const specLabel = (key: string) => key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^./, letter => letter.toUpperCase());
 const blankSections = () => sides.map(([section]) => ({ section, condition: 'unchecked', notes: '', photoIds: [], suggestions: [] }));
 const requestId = () => 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, char => {
   const random = Math.floor(Math.random() * 16);
@@ -47,6 +53,8 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
   const [dealId, setDealId] = useState('');
   const [when, setWhen] = useState('');
   const [notes, setNotes] = useState('');
+  const [notesSummary, setNotesSummary] = useState('');
+  const [analysing, setAnalysing] = useState(0);
   const [task, setTask] = useState('');
   const [photo, setPhoto] = useState('');
   const [busy, setBusy] = useState(false);
@@ -75,6 +83,7 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
   const openPanel = (value: Panel) => {
     setPanel(value);
     setNotes('');
+    setNotesSummary('');
     setWhen('');
     setNotice('');
     setError('');
@@ -101,10 +110,11 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
     else {
       updateSection({ photoIds: [...sections[side].photoIds, media.id] });
       if (panel === 'trade') {
+        setAnalysing(value => value + 1);
         void workflows.suggestDamage(lead._id, media.id).then(({ data }) => {
           if (data) setSections(items => items.map(item => item.photoIds.includes(media.id)
-            ? { ...item, condition: item.condition === 'damage' ? 'damage' : data.condition, suggestions: [...item.suggestions, data.notes] } : item));
-        }).catch(() => {});
+            ? { ...item, suggestions: [...item.suggestions, data.notes] } : item));
+        }).catch(() => {}).finally(() => setAnalysing(value => value - 1));
       }
     }
   };
@@ -132,7 +142,7 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
   const field = (key: 'rego' | 'vin' | 'make' | 'model' | 'variant' | 'colour' | 'transmission' | 'fuel', label: string) =>
     <WorkflowField label={label} value={vehicle[key] || ''} onChangeText={value => {
       const identity = key === 'vin' || key === 'rego';
-      setVehicle(previous => ({ ...previous, [key]: identity ? value.toUpperCase() : value, ...(identity ? { riskFlags: undefined, wovr_status: undefined } : {}) }));
+      setVehicle(previous => ({ ...previous, [key]: identity ? value.toUpperCase() : value, ...(identity ? { riskFlags: undefined, wovr_status: undefined, vehicle_specifications: undefined } : {}) }));
       if (identity) { setTradeCheck(undefined); setReviewTrade(false); }
     }} />;
   const section = sections[side];
@@ -140,7 +150,7 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
   const anglesCaptured = sections.filter(item => item.photoIds.length > 0).length;
   const tradeReady = Boolean(vehicle.vin && vehicle.year && vehicle.make && vehicle.model && vehicle.odometer !== undefined);
   async function saveAppraisal(submitForValuation: boolean) {
-    if (submitForValuation && (!tradeReady || !photoCount)) throw new Error('Confirm the vehicle details and add at least one photo before submitting.');
+    if (submitForValuation && (!tradeReady || anglesCaptured < sides.length || analysing)) throw new Error('Confirm the vehicle details and attach one photo for each of the eight required views.');
     if (submitForValuation && !notes.trim() && !sections.some(item => item.notes.trim() || item.suggestions.some(Boolean))) {
       throw new Error('Review the photos and add condition notes before submitting.');
     }
@@ -153,7 +163,7 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
     });
     await refresh();
     setSections(blankSections()); setSide(0); setReviewTrade(false); tradeRequest.current = '';
-    setLicence(''); setInternalDrive(''); setLoanSigner(''); setLoanTerms(''); setSignature([]); setNotes('');
+    setLicence(''); setInternalDrive(''); setLoanSigner(''); setLoanTerms(''); setSignature([]); setNotes(''); setNotesSummary('');
     setNotice(submitForValuation ? 'Trade-in submitted for valuation.' : 'Inspection saved.');
   }
   async function createQuote() {
@@ -255,10 +265,10 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
             {photoButton(id, `Review photo ${index + 1}`)}
             <WorkflowButton label="Remove photo" disabled={busy} onPress={() => { updateSection({ photoIds: section.photoIds.filter(item => item !== id), suggestions: [] }); setReviewTrade(false); }} />
           </View>)}
-          <Text accessibilityLiveRegion="polite" style={styles.text}>{anglesCaptured} of {sides.length} angles photographed · {photoCount} photos attached</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.text}>{anglesCaptured} of {sides.length} required views photographed · {photoCount} photos attached</Text>
           <View style={styles.row}>
             {side > 0 && <WorkflowButton label="Previous photo" disabled={busy} onPress={() => setSide(side - 1)} />}
-            {side < sides.length - 1 && <WorkflowButton label={section.photoIds.length ? 'Next photo' : 'Skip angle'} primary disabled={busy} onPress={() => setSide(side + 1)} />}
+            {side < sides.length - 1 && <WorkflowButton label="Next view" primary disabled={busy} onPress={() => setSide(side + 1)} />}
             <WorkflowButton label="Review trade-in" primary={side === sides.length - 1} disabled={busy} onPress={() => { setPhoto(''); setReviewTrade(true); }} />
           </View>
         </> : <>
@@ -276,6 +286,7 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
         <Text style={styles.label}>Review trade-in</Text>
         <Text style={styles.text}>{[vehicle.year, vehicle.make, vehicle.model, vehicle.variant].filter(Boolean).join(' ')} · {vehicle.odometer ?? '—'} km</Text>
         <Text style={styles.text}>Attached to {lead.name} · {lead.dealership}</Text>
+        {Object.entries(vehicle.vehicle_specifications || {}).map(([key, value]) => <Text key={key} style={styles.text}>{specLabel(key)} · {value}</Text>)}
         <View style={styles.row}>{sections.flatMap((item, index) => item.photoIds.map((id, photoIndex) => photoButton(id, `${sides[index][1]} ${photoIndex + 1}`)))}</View>
         {!!photo && <Image accessibilityLabel="Private inspection photo" resizeMode="contain" style={{ width: '100%', height: 230 }}
           source={authorisedImage(`/leads/${lead._id}/media/${photo}/content`)} />}
@@ -283,10 +294,18 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
         {sections.some(item => item.suggestions.some(Boolean))
           ? sections.map(item => item.suggestions.filter(Boolean).map((summary, index) => <Text key={`${item.section}:${index}`} style={styles.text}>{item.section} · {summary}</Text>))
           : <Text style={styles.text}>Add your condition assessment if photo analysis is pending or unavailable.</Text>}
-        {(!tradeReady || !photoCount) && <Text style={styles.text}>Confirm the vehicle details and attach at least one photo before submitting.</Text>}
+        {(!tradeReady || anglesCaptured < sides.length) && <Text style={styles.text}>Confirm the vehicle details and attach one photo for each of the eight required views.</Text>}
+        {analysing > 0 && <Text accessibilityLiveRegion="polite" style={styles.text}>Waiting for photo analysis…</Text>}
+        <WorkflowField label="Staff notes (type or use the keyboard microphone)" value={notes} onChangeText={value => { setNotes(value); setNotesSummary(''); }} />
+        <WorkflowButton label="Summarise notes" disabled={busy || !notes.trim()} onPress={() => run(async () => {
+          const result = await workflows.summariseTradeNotes(lead._id, notes);
+          setNotesSummary(result.data?.summary || '');
+        })} />
+        {!!notesSummary && <><Text style={styles.text}>{notesSummary}</Text><WorkflowButton label="Use summary" disabled={busy}
+          onPress={() => { setNotes(notesSummary); setNotesSummary(''); }} /></>}
         <View style={styles.row}>
           <WorkflowButton label="Back to photos" disabled={busy} onPress={() => setReviewTrade(false)} />
-          <WorkflowButton label="Submit for valuation" primary disabled={busy || !tradeReady || !photoCount} onPress={() => run(async () => {
+          <WorkflowButton label="Submit for valuation" primary disabled={busy || !tradeReady || anglesCaptured < sides.length || analysing > 0} onPress={() => run(async () => {
             if (!tradeCheck) await readTradeVehicle(true);
             await saveAppraisal(true);
           })} />
@@ -298,7 +317,8 @@ export function CustomerWorkflows({ lead, onUpdate, onOpenLead, onDrawing }: {
         {appraisals.map(row => <View key={row._id} style={styles.group}>
           <Text style={styles.label}>{[row.rego || row.vin, row.make, row.model].filter(Boolean).join(' · ')}</Text>
           <Text style={styles.text}>{ppsrLabel(row.ppsr)} {row.notes || ''}</Text>
-          {row.valuation && <Text style={styles.text}>Approved allowance · ${(row.valuation.amount_cents / 100).toFixed(2)}</Text>}
+          {row.valuation && <Text style={styles.text}>Approved allowance · ${(row.valuation.amount_cents / 100).toFixed(2)}{formatMelbourne(row.valuation.valued_at)}</Text>}
+          {Object.entries(row.vehicle_specifications || {}).map(([key, value]) => <Text key={key} style={styles.text}>{specLabel(key)} · {value}</Text>)}
           {row.submitted_for_valuation_at && !row.valuation && <Text style={styles.text}>Awaiting valuation</Text>}
           {deals.some(deal => deal.appraisal_id === row._id && deal.status !== 'cancelled')
             ? <Text style={styles.text}>Linked to a deal</Text>

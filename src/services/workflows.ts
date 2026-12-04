@@ -4,7 +4,7 @@ import type { Lead } from '../types';
 
 export type VehicleInfo = { rego?: string; vin?: string; make?: string; model?: string; year?: number; variant?: string;
   colour?: string; transmission?: string; fuel?: string; odometer?: number; riskFlags?: { isWrittenOff?: boolean; isStolen?: boolean };
-  wovr_status?: 'recorded' | 'clear' | 'unavailable' };
+  wovr_status?: 'recorded' | 'clear' | 'unavailable'; vehicle_specifications?: Record<string, string | number> };
 export type PPSR = { status: 'clear' | 'encumbered' | 'error'; vin: string; checkedAt: string; reference?: string; error?: string };
 export type Deal = VehicleInfo & {
   _id: string; status: 'registered' | 'completed' | 'cancelled'; stockNumber: string;
@@ -54,7 +54,8 @@ export const workflows = {
     fetchApi<VehicleInfo & { ppsr: PPSR }>(`/appraisals/vehicle-lookup?rooftop=${query(rooftop)}`, {
       ...body('POST', { state, ...identifier }), timeoutMs: 48000,
     }),
-  suggestDamage: (id: string, photoId: string) => fetchApi<{ condition: string; notes: string }>(`${leadPath(id)}/appraisals/damage-suggestion`, body('POST', { photoId })),
+  suggestDamage: (id: string, photoId: string) => fetchApi<{ condition: string; notes: string }>(`${leadPath(id)}/appraisals/damage-suggestion`, { ...body('POST', { photoId }), timeoutMs: 25000 }),
+  summariseTradeNotes: (id: string, notes: string) => fetchApi<{ summary: string }>(`${leadPath(id)}/appraisals/summarise-notes`, { ...body('POST', { notes }), timeoutMs: 25000 }),
   deal: (id: string, data: unknown) => fetchApi<Deal>(`${leadPath(id)}/deals`, body('POST', data)),
   quote: (id: string, data: unknown) => fetchApi<{ id: string; reference: string }>(`/inventory/vehicles/${query(id)}/quotes`, { ...body('POST', data), timeoutMs: 85000 }),
   previewQuote: async (id: string, reference: string) => {
