@@ -45,6 +45,7 @@ export interface Lead {
   next_action?: { title: string; due_at: string; recorded_at: string; author: string } | null;
   loss_review?: { id: string; status: 'pending' | 'approved' | 'returned'; reason: string; requested_name: string; requested_at: string; notes?: string; last_action?: string; reviewed_name?: string };
   external?: { id: string; source: string; opportunity_status?: string; details_revealed?: boolean };
+  source_refs?: { source?: string; deal_id?: string; provider_id?: string; sales_floor_received_at?: string }[];
 
   _id: string;
   id?: string;
@@ -78,6 +79,7 @@ export interface Lead {
   notes?: string;
   source?: string;
   created_at?: string;
+  sales_floor_received_at?: string;
   first_contact_at?: string;
   minutes_to_first_contact?: number;
   first_followup_due_at?: string;

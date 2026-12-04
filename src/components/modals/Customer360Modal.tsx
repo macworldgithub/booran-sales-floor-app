@@ -35,6 +35,15 @@ import { WorkflowButton, WorkflowField, workflowStyles } from '../common/Workflo
 import { colors, shadows } from '../../theme/theme';
 import { useAuth } from '../../context/AuthContext';
 
+const melbourneTimestamp = new Intl.DateTimeFormat('en-AU', {
+  timeZone: 'Australia/Melbourne', dateStyle: 'medium', timeStyle: 'medium',
+});
+
+function leadTimestamp(value?: string) {
+  const at = Date.parse(value || '');
+  return Number.isFinite(at) ? melbourneTimestamp.format(at) : 'Not recorded';
+}
+
 interface Customer360ModalProps {
   lead: Lead | null;
   isOpen: boolean;
@@ -185,6 +194,24 @@ export function Customer360Modal({
                   );
                 })}
               </View>
+            </View>
+
+            <View style={styles.sectionCard}>
+              <Text style={styles.sectionTitle}>Lead dates · Melbourne time</Text>
+              <View style={styles.metaGrid}>
+                <View style={styles.metaCell}>
+                  <Text style={styles.metaLabel}>Original enquiry</Text>
+                  <Text style={styles.metaValue}>{leadTimestamp(lead.created_at)}</Text>
+                </View>
+                <View style={styles.metaCell}>
+                  <Text style={styles.metaLabel}>First received in Good Showroom</Text>
+                  <Text style={styles.metaValue}>{leadTimestamp(lead.sales_floor_received_at)}</Text>
+                </View>
+              </View>
+              {lead.source_refs?.map((source, index) => <View key={source.provider_id || `${source.deal_id}-${index}`}>
+                <Text style={styles.metaLabel}>{source.source || 'Linked enquiry'} · First received</Text>
+                <Text style={styles.metaValue}>{leadTimestamp(source.sales_floor_received_at)}</Text>
+              </View>)}
             </View>
 
             {/* Contact Details */}
